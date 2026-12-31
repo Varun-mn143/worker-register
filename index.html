@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f5e56">
+<title>Worker Register</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;background:#f1f4f3;color:#17211f;padding-bottom:96px}
+header{background:#0f5e56;color:#fff;padding:16px}
+h1{font-size:20px;margin:0 0 12px}
+h2{font-size:18px;margin:0 0 12px}
+.tot{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px}
+.tot b{display:block;font-size:17px}
+main{padding:12px;max-width:640px;margin:auto}
+section{display:none}
+section.on{display:block}
+.card{background:#fff;border:1px solid #dbe3e1;border-radius:12px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:14px;color:#4a5956;margin:10px 0 4px}
+input,select{width:100%;min-height:46px;font-size:16px;padding:8px 10px;border:1px solid #9fb0ac;border-radius:8px;background:#fff;color:#17211f}
+button{min-height:46px;font-size:15px;padding:8px 12px;border:1px solid #9fb0ac;border-radius:8px;background:#fff;color:#17211f}
+button.main{width:100%;margin-top:14px;background:#0f5e56;border-color:#0f5e56;color:#fff}
+button[aria-pressed=true]{background:#d3ebe6;border-color:#0f5e56;color:#0a433d;font-weight:600}
+.item{padding:12px 0;border-top:1px solid #e3e9e7}
+.top{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.top b{overflow-wrap:anywhere}
+.sub{font-size:14px;color:#4a5956}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(5,1fr);background:#fff;border-top:1px solid #dbe3e1;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav button{border:0;font-size:12px;padding:4px 0}
+</style>
+</head>
+<body>
+<header>
+<h1>Worker Register</h1>
+<div class="tot">
+<div>Present<b id="tP"></b></div>
+<div>Wages due<b id="tW"></b></div>
+<div>Client pending<b id="tB"></b></div>
+</div>
+</header>
+
+<main>
+<section id="s-att" class="on"><div class="card">
+<h2>Attendance</h2>
+<label for="day">Date</label><input type="date" id="day">
+<button class="main" id="allP">Mark unmarked as present</button>
+</div><div class="card" id="attL"></div></section>
+
+<section id="s-adv"><div class="card">
+<h2>Money given to workers</h2>
+<label for="aW">Worker</label><select id="aW"></select>
+<div class="two">
+<div><label for="aA">Amount (₹)</label><input type="number" id="aA" inputmode="decimal" min="1"></div>
+<div><label for="aD">Date</label><input type="date" id="aD"></div>
+</div>
+<label for="aK">Type</label><select id="aK"><option>Advance</option><option>Wage payment</option></select>
+<button class="main" id="aB">Save entry</button>
+</div><div class="card" id="advL"></div></section>
+
+<section id="s-wag"><div class="card">
+<h2>Wages</h2>
+<div class="two">
+<div><label for="wF">From</label><input type="date" id="wF"></div>
+<div><label for="wT">To</label><input type="date" id="wT"></div>
+</div>
+<button class="main" id="wS">Send summary on WhatsApp</button>
+</div><div class="card" id="wagL"></div></section>
+
+<section id="s-bil"><div class="card">
+<h2>Client bills</h2>
+<label for="bC">Client or site</label><input id="bC" maxlength="60">
+<div class="two">
+<div><label for="bA">Bill amount (₹)</label><input type="number" id="bA" inputmode="decimal" min="1"></div>
+<div><label for="bD">Bill date</label><input type="date" id="bD"></div>
+</div>
+<button class="main" id="bB">Add bill</button>
+</div><div class="card" id="bilL"></div></section>
+
+<section id="s-mor"><div class="card">
+<h2>Workers</h2>
+<label for="nN">Name</label><input id="nN" maxlength="40">
+<label for="nR">Daily rate (₹)</label><input type="number" id="nR" inputmode="decimal" min="1">
+<button class="main" id="nB">Add worker</button>
+</div><div class="card" id="worL"></div>
+<div class="card">
+<h2>Backup</h2>
+<button class="main" id="kS">Save backup</button>
+<label for="kF">Restore from a backup file</label><input type="file" id="kF" accept=".txt,text/plain">
+</div></section>
+</main>
+
+<nav id="nav">
+<button data-t="att" aria-pressed="true">Attendance</button>
+<button data-t="adv" aria-pressed="false">Advances</button>
+<button data-t="wag" aria-pressed="false">Wages</button>
+<button data-t="bil" aria-pressed="false">Bills</button>
+<button data-t="mor" aria-pressed="false">Workers</button>
+</nav>
+
+<script>
+const $ = i => document.getElementById(i), KEY = 'workerRegister1';
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const okD = d => /^\d{4}-\d{2}-\d{2}$/.test(d);
+const nice = d => d.split('-').reverse().join('/');
+const num = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
+const rs = n => (Math.round(n) < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const empty = () => ({ next: 1, w: [], att: {}, adv: [], bills: [] });
+
+function clean(o) {
+  if (!o || !Array.isArray(o.w)) throw new Error('Invalid backup');
+  const s = empty(); let top = 0;
+  const id = v => { const n = Math.floor(num(v)); if (!n) throw new Error('Invalid ID'); top = Math.max(top, n); return n; };
+  s.w = o.w.map(x => ({ id: id(x.id), n: String(x.n).slice(0, 40), r: num(x.r), on: x.on !== false }));
+  for (const d of Object.keys(o.att || {}).filter(okD)) {
+    s.att[d] = {};
+    for (const k of Object.keys(o.att[d])) {
+      const e = o.att[d][k];
+      s.att[d][id(k)] = { s: [0, 0.5, 1].includes(e.s) ? e.s : 0, ot: Math.min(16, num(e.ot)), r: num(e.r) };
+    }
+  }
+  s.adv = (o.adv || []).filter(x => okD(x.d)).map(x => ({ id: id(x.id), w: id(x.w), a: num(x.a), d: x.d, k: x.k === 'Advance' ? 'Advance' : 'Wage payment' }));
+  s.bills = (o.bills || []).filter(x => okD(x.d)).map(x => ({ id: id(x.id), c: String(x.c).slice(0, 60), a: num(x.a), g: num(x.g), d: x.d }));
+  s.next = top + 1;
+  return s;
+}
+
+let S = empty();
+try {
+  const t = localStorage.getItem(KEY);
+  if (t) {
+    try { S = clean(JSON.parse(t)); }
+    catch (e) { localStorage.setItem(KEY + '_old', t); alert('Saved data could not be read. Please restore your last backup.'); }
+  }
+} catch (e) { alert('This browser is blocking storage, so entries will not be saved.'); }
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  catch (e) { alert('This entry could not be saved on the phone.'); }
+  totals();
+}
+
+const active = () => S.w.filter(w => w.on);
+const earn = e => e.s * e.r + e.ot * (e.r / 8) * 2;   // Overtime = double the hourly rate
+
+function calc(w, f, t) {
+  const c = { days: 0, ot: 0, e: 0, g: 0, bal: 0 };
+  for (const d in S.att) {
+    const x = S.att[d][w.id];
+    if (!x || d > t) continue;
+    c.bal += earn(x);
+    if (d >= f) { c.days += x.s; c.ot += x.ot; c.e += earn(x); }
+  }
+  for (const x of S.adv) {
+    if (x.w !== w.id || x.d > t) continue;
+    c.bal -= x.a;
+    if (x.d >= f) c.g += x.a;
+  }
+  return c;
+}
+const balance = w => calc(w, '0', '9999').bal;
+
+function totals() {
+  const A = S.att[$('day').value] || {};
+  $('tP').textContent = active().filter(w => A[w.id] && A[w.id].s > 0).length + ' of ' + active().length;
+  $('tW').textContent = rs(S.w.reduce((t, w) => t + Math.max(0, balance(w)), 0));
+  $('tB').textContent = rs(S.bills.reduce((t, b) => t + Math.max(0, b.a - b.g), 0));
+}
+
+function syncRow(id) {
+  const e = (S.att[$('day').value] || {})[id];
+  $('e' + id).textContent = e ? rs(earn(e)) + ' earned' : 'Not marked';
+  $('o' + id).value = e ? e.ot : 0;
+  document.querySelectorAll('[data-m="' + id + '"]').forEach(b => b.setAttribute('aria-pressed', !!e && e.s === Number(b.dataset.v)));
+}
+
+function mark(id, status, ot) {
+  const d = $('day').value, w = S.w.find(x => x.id === id);
+  if (!S.att[d]) S.att[d] = {};
+  const e = S.att[d][id] || { s: 1, ot: 0, r: w.r };
+  if (status !== null) e.s = status;
+  if (ot !== null) { e.ot = Math.min(16, num(ot)); if (e.ot && !e.s) e.s = 1; }
+  if (e.s === 0) e.ot = 0;
+  S.att[d][id] = e;
+}
+
+const wageRows = () => S.w.map(w => ({ w, c: calc(w, $('wF').value, $('wT').value) }))
+  .filter(x => x.w.on || x.c.e || x.c.g || Math.round(x.c.bal));
+const badDates = () => !$('wF').value || !$('wT').value || $('wF').value > $('wT').value;
+
+function wages() {
+  $('wagL').innerHTML = badDates() ? 'Choose a From date that is before the To date.' :
+    wageRows().map(x => `<div class="item"><div class="top"><b>${esc(x.w.n)}</b><b>${rs(x.c.bal)}</b></div>
+    <div class="sub">${x.c.days} days, OT ${x.c.ot} hrs. Earned ${rs(x.c.e)}, given ${rs(x.c.g)}</div></div>`).join('') || 'No workers yet.';
+}
+
+const billText = b => b.a > b.g ? rs(b.a - b.g) + ' pending' : 'Paid';
+
+function render() {
+  $('attL').innerHTML = active().map(w => `<div class="item"><div class="top"><b>${esc(w.n)}</b><span class="sub" id="e${w.id}"></span></div>
+    <div class="three"><button data-m="${w.id}" data-v="1">Present</button><button data-m="${w.id}" data-v="0.5">Half</button><button data-m="${w.id}" data-v="0">Absent</button></div>
+    <label for="o${w.id}">Overtime hours</label><input type="number" id="o${w.id}" data-o="${w.id}" inputmode="decimal" min="0" max="16" step="0.5"></div>`).join('') || 'Add your workers in the Workers tab first.';
+  active().forEach(w => syncRow(w.id));
+
+  const chosen = $('aW').value, list = S.w.filter(w => w.on || Math.round(balance(w)));
+  $('aW').innerHTML = list.map(w => `<option value="${w.id}">${esc(w.n)}</option>`).join('');
+  if (list.some(w => String(w.id) === chosen)) $('aW').value = chosen;
+
+  const name = id => (S.w.find(w => w.id === id) || { n: 'Unknown' }).n;
+  $('advL').innerHTML = S.adv.slice().sort((a, b) => b.d.localeCompare(a.d) || b.id - a.id).map(x => `<div class="item top">
+    <div><b>${esc(name(x.w))}: ${rs(x.a)}</b><div class="sub">${x.k}, ${nice(x.d)}</div></div><button data-del="${x.id}">Delete</button></div>`).join('') || 'No entries yet.';
+
+  $('bilL').innerHTML = S.bills.map(b => `<div class="item"><div class="top"><b>${esc(b.c)}</b><b id="p${b.id}">${billText(b)}</b></div>
+    <div class="sub">${nice(b.d)}, bill ${rs(b.a)}</div><label for="g${b.id}">Total received (₹)</label>
+    <div class="top"><input type="number" id="g${b.id}" data-g="${b.id}" inputmode="decimal" min="0" value="${b.g}"><button data-del="${b.id}">Delete</button></div></div>`).join('') || 'No bills yet.';
+
+  $('worL').innerHTML = active().map(w => `<div class="item"><b>${esc(w.n)}</b><label for="r${w.id}">Daily rate (₹)</label>
+    <div class="top"><input type="number" id="r${w.id}" data-r="${w.id}" inputmode="decimal" min="1" value="${w.r}"><button data-del="${w.id}">Remove</button></div></div>`).join('') || 'No workers yet.';
+
+  wages(); totals();
+}
+
+$('nav').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#nav button').forEach(x => {
+    x.setAttribute('aria-pressed', x === b);
+    $('s-' + x.dataset.t).classList.toggle('on', x === b);
+  });
+  render(); scrollTo(0, 0);
+};
+
+$('day').onchange = () => { if (!$('day').value) $('day').value = iso(new Date()); render(); };
+$('allP').onclick = () => {
+  const A = S.att[$('day').value] || {};
+  active().forEach(w => { if (!A[w.id]) mark(w.id, 1, null); });
+  save(); render();
+};
+$('attL').onclick = e => {
+  const b = e.target.closest('[data-m]'); if (!b) return;
+  mark(+b.dataset.m, +b.dataset.v, null); save(); syncRow(+b.dataset.m);
+};
+$('attL').onchange = e => {
+  const id = +e.target.dataset.o; if (!id) return;
+  mark(id, null, e.target.value); save(); syncRow(id);
+};
+
+$('aB').onclick = () => {
+  const w = +$('aW').value, a = num($('aA').value), d = $('aD').value;
+  if (!w || !a || !okD(d)) return alert('Choose a worker and enter the amount and date.');
+  S.adv.push({ id: S.next++, w, a, d, k: $('aK').value });
+  $('aA').value = ''; save(); render();
+};
+$('advL').onclick = e => {
+  const b = e.target.closest('[data-del]');
+  if (b && confirm('Delete this entry?')) { S.adv = S.adv.filter(x => x.id !== +b.dataset.del); save(); render(); }
+};
+
+$('wF').onchange = $('wT').onchange = wages;
+$('wS').onclick = () => {
+  if (badDates()) return alert('Please correct the dates first.');
+  const text = 'Wages ' + nice($('wF').value) + ' to ' + nice($('wT').value) + '\n' + wageRows().map(x =>
+    `${x.w.n}: ${x.c.days} days, OT ${x.c.ot} hrs, earned ${rs(x.c.e)}, given ${rs(x.c.g)}, balance ${rs(x.c.bal)}`).join('\n');
+  location.href = 'https://wa.me/?text=' + encodeURIComponent(text);
+};
+
+$('bB').onclick = () => {
+  const c = $('bC').value.trim(), a = num($('bA').value), d = $('bD').value;
+  if (!c || !a || !okD(d)) return alert('Enter the client, amount and date.');
+  S.bills.push({ id: S.next++, c, a, g: 0, d });
+  $('bC').value = $('bA').value = ''; save(); render();
+};
+$('bilL').onclick = e => {
+  const b = e.target.closest('[data-del]');
+  if (b && confirm('Delete this bill?')) { S.bills = S.bills.filter(x => x.id !== +b.dataset.del); save(); render(); }
+};
+$('bilL').onchange = e => {
+  const b = S.bills.find(x => x.id === +e.target.dataset.g); if (!b) return;
+  const v = num(e.target.value);
+  if (v > b.a) alert('Received amount cannot be more than the bill.'); else b.g = v;
+  e.target.value = b.g; $('p' + b.id).textContent = billText(b); save();
+};
+
+$('nB').onclick = () => {
+  const n = $('nN').value.trim(), r = num($('nR').value);
+  if (!n || !r) return alert('Enter a name and a daily rate.');
+  S.w.push({ id: S.next++, n, r, on: true });
+  $('nN').value = $('nR').value = ''; save(); render();
+};
+$('worL').onclick = e => {
+  const b = e.target.closest('[data-del]');
+  if (b && confirm('Remove this worker? Old wage records will stay.')) { S.w.find(x => x.id === +b.dataset.del).on = false; save(); render(); }
+};
+$('worL').onchange = e => {
+  const w = S.w.find(x => x.id === +e.target.dataset.r); if (!w) return;
+  const r = num(e.target.value);
+  if (r) w.r = r; else alert('Daily rate must be more than 0.');
+  e.target.value = w.r; save();
+};
+
+$('kS').onclick = async () => {
+  const file = new File([JSON.stringify(S)], 'worker-backup-' + iso(new Date()) + '.txt', { type: 'text/plain' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+$('kF').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const n = clean(JSON.parse(await f.text()));
+    if (confirm('Replace all data on this phone with this backup?')) { S = n; save(); render(); alert('Backup restored.'); }
+  } catch (err) { alert('This is not a valid backup file.'); }
+  e.target.value = '';
+};
+
+const now = new Date(), mon = new Date(now);
+mon.setDate(now.getDate() - (now.getDay() + 6) % 7);
+const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+$('day').value = $('aD').value = $('bD').value = iso(now);
+$('wF').value = iso(mon); $('wT').value = iso(sun);
+render();
+</script>
+</body>
+</html>
