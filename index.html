@@ -27,10 +27,13 @@ button{min-height:46px;font-size:15px;padding:8px 12px;border:1px solid #9dabc2;
 button.main{width:100%;margin-top:14px;background:#1553b0;border-color:#1553b0;color:#fff}
 button[aria-pressed=true]{background:#dbe8fc;border-color:#1553b0;color:#0d3a80;font-weight:600}
 nav button{border:0;font-size:12px;padding:4px 0}
+summary{padding:10px 0;color:#1553b0;font-weight:600;cursor:pointer}
 .item{padding:12px 0;border-top:1px solid #e2e8f2}
 .top{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .top b{overflow-wrap:anywhere}
 .sub{font-size:14px;color:#48566d}
+.paid{color:#1b7a3d}
+.due{color:#b04a00}
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 </style>
@@ -68,13 +71,15 @@ nav button{border:0;font-size:12px;padding:4px 0}
 <div class="two">
 <div><label for="aA">Amount (₹)</label><input type="number" id="aA" inputmode="decimal" min="1"></div>
 <div><label for="aD">Date</label><input type="date" id="aD"></div>
+<div><label for="aK">Type</label><select id="aK"><option>Advance</option><option>Wage payment</option></select></div>
+<div><label for="aM">Paid by</label><select id="aM"><option>Cash</option><option>UPI</option><option>Bank transfer</option></select></div>
 </div>
-<label for="aK">Type</label><select id="aK"><option>Advance</option><option>Wage payment</option></select>
 <button class="main" id="aB">Save entry</button>
 </div><div class="card" id="advL"></div></section>
 
 <section id="s-wag"><div class="card">
 <h2>Wages</h2>
+<label for="wP">Worker</label><select id="wP"></select>
 <div class="two">
 <div><label for="wF">From</label><input type="date" id="wF"></div>
 <div><label for="wT">To</label><input type="date" id="wT"></div>
@@ -113,6 +118,7 @@ nav button{border:0;font-size:12px;padding:4px 0}
 
 <script>
 const $ = i => document.getElementById(i), KEY = 'workerRegister1';
+const MODES = ['Cash', 'UPI', 'Bank transfer'];
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const okD = d => /^\d{4}-\d{2}-\d{2}$/.test(d);
 const nice = d => d.split('-').reverse().join('/');
@@ -137,7 +143,10 @@ function clean(o) {
       };
     }
   }
-  s.adv = (o.adv || []).filter(x => okD(x.d)).map(x => ({ id: id(x.id), w: id(x.w), a: num(x.a), d: x.d, k: x.k === 'Advance' ? 'Advance' : 'Wage payment' }));
+  s.adv = (o.adv || []).filter(x => okD(x.d)).map(x => ({
+    id: id(x.id), w: id(x.w), a: num(x.a), d: x.d,
+    k: x.k === 'Advance' ? 'Advance' : 'Wage payment', m: MODES.includes(x.m) ? x.m : ''
+  }));
   s.bills = (o.bills || []).filter(x => okD(x.d)).map(x => ({ id: id(x.id), c: String(x.c).slice(0, 60), a: num(x.a), g: num(x.g), d: x.d }));
   s.next = top + 1;
   return s;
@@ -161,6 +170,7 @@ function save() {
 const active = () => S.w.filter(w => w.on);
 const sites = () => S.sites.filter(z => z.on);
 const siteName = id => (S.sites.find(z => z.id === id) || { n: 'No site chosen' }).n;
+const workerName = id => (S.w.find(w => w.id === id) || { n: 'Unknown' }).n;
 const earn = e => e.s * e.r + e.ot * (e.r / 8) * 2;   // Overtime = double the hourly rate
 
 // The worker's most recent site before this date
@@ -176,25 +186,37 @@ function siteOptions(cur) {
     list.map(z => `<option value="${z.id}">${esc(z.n)}</option>`).join('');
 }
 
+// net = everything earned up to the To date, minus all money ever given.
+// So a payment made after the To date still settles that period.
 function calc(w, f, t) {
-  const c = { days: 0, ot: 0, e: 0, g: 0, bal: 0, st: {} };
+  const c = { days: 0, ot: 0, e: 0, g: 0, net: 0, st: {}, last: null };
   for (const d in S.att) {
     const x = S.att[d][w.id];
     if (!x || d > t) continue;
-    c.bal += earn(x);
+    c.net += earn(x);
     if (d >= f) {
       c.days += x.s; c.ot += x.ot; c.e += earn(x);
       if (x.s && x.st) c.st[x.st] = (c.st[x.st] || 0) + x.s;
     }
   }
   for (const x of S.adv) {
-    if (x.w !== w.id || x.d > t) continue;
-    c.bal -= x.a;
-    if (x.d >= f) c.g += x.a;
+    if (x.w !== w.id) continue;
+    c.net -= x.a;
+    if (x.d >= f && x.d <= t) c.g += x.a;
+    if (x.k === 'Wage payment' && (!c.last || x.d >= c.last.d)) c.last = x;
   }
   return c;
 }
-const balance = w => calc(w, '0', '9999').bal;
+const balance = w => calc(w, '0', '9999').net;
+const toPay = c => Math.max(0, Math.round(c.net));
+
+function status(w, c) {
+  if (toPay(c)) return { t: rs(c.net) + ' to pay', k: 'due' };
+  const extra = Math.round(-balance(w)), out = [];
+  if (c.e) out.push('Paid');
+  if (extra > 0) out.push(rs(extra) + ' extra given');
+  return { t: out.join(', ') || 'Nothing due', k: 'paid' };
+}
 
 function who() {
   const A = S.att[$('day').value] || {}, groups = {};
@@ -225,12 +247,12 @@ function syncRow(id) {
   document.querySelectorAll('[data-m="' + id + '"]').forEach(b => b.setAttribute('aria-pressed', !!e && e.s === Number(b.dataset.v)));
 }
 
-function mark(id, status, ot, site) {
+function mark(id, stat, ot, site) {
   const d = $('day').value, w = S.w.find(x => x.id === id);
   if (!S.att[d]) S.att[d] = {};
   const old = S.att[d][id], was = old ? old.s : 0;
   const e = old || { s: 1, ot: 0, r: w.r, st: 0 };
-  if (status !== null) e.s = status;
+  if (stat !== null) e.s = stat;
   if (ot !== null) { e.ot = Math.min(16, num(ot)); if (e.ot && !e.s) e.s = 1; }
   if (site !== null) { e.st = site; if (site && !e.s) e.s = 1; }
   else if (!was && e.s) e.st = lastSite(id, d);
@@ -239,15 +261,30 @@ function mark(id, status, ot, site) {
 }
 
 const wageRows = () => S.w.map(w => ({ w, c: calc(w, $('wF').value, $('wT').value) }))
-  .filter(x => x.w.on || x.c.e || x.c.g || Math.round(x.c.bal));
+  .filter(x => +$('wP').value ? x.w.id === +$('wP').value : x.w.on || x.c.e || x.c.g || toPay(x.c));
 const badDates = () => !$('wF').value || !$('wT').value || $('wF').value > $('wT').value;
-const siteDays = c => Object.keys(c.st).map(k => esc(siteName(+k)) + ': ' + c.st[k] + (c.st[k] > 1 ? ' days' : ' day')).join(', ');
+const siteDays = c => Object.keys(c.st).map(k => siteName(+k) + ': ' + c.st[k] + (c.st[k] > 1 ? ' days' : ' day')).join(', ');
+const lastPaid = c => c.last ? rs(c.last.a) + ' on ' + nice(c.last.d) + (c.last.m ? ' by ' + c.last.m : '') : '';
+
+const payForm = (w, c) => `<details><summary>Record payment</summary><div class="two">
+  <div><label for="ya${w.id}">Amount (₹)</label><input type="number" id="ya${w.id}" inputmode="decimal" min="1" value="${toPay(c)}"></div>
+  <div><label for="yd${w.id}">Paid on</label><input type="date" id="yd${w.id}" value="${iso(new Date())}"></div></div>
+  <label for="ym${w.id}">Paid by</label><select id="ym${w.id}">${MODES.map(m => `<option>${m}</option>`).join('')}</select>
+  <button class="main" data-pay="${w.id}">Mark as paid</button></details>`;
 
 function wages() {
-  $('wagL').innerHTML = badDates() ? 'Choose a From date that is before the To date.' :
-    wageRows().map(x => `<div class="item"><div class="top"><b>${esc(x.w.n)}</b><b>${rs(x.c.bal)}</b></div>
-    <div class="sub">${x.c.days} days, OT ${x.c.ot} hrs. Earned ${rs(x.c.e)}, given ${rs(x.c.g)}</div>
-    <div class="sub">${siteDays(x.c)}</div></div>`).join('') || 'No workers yet.';
+  if (badDates()) { $('wagL').innerHTML = 'Choose a From date that is before the To date.'; return; }
+  const list = wageRows();
+  if (!list.length) { $('wagL').innerHTML = 'No workers yet.'; return; }
+  $('wagL').innerHTML = `<div class="top" style="padding-bottom:12px"><b>Total to pay</b><b>${rs(list.reduce((t, x) => t + toPay(x.c), 0))}</b></div>` +
+    list.map(({ w, c }) => {
+      const s = status(w, c);
+      return `<div class="item"><div class="top"><b>${esc(w.n)}</b><b class="${s.k}">${s.t}</b></div>
+      <div class="sub">${c.days} days, OT ${c.ot} hrs. Earned ${rs(c.e)}, given ${rs(c.g)}</div>
+      <div class="sub">${esc(siteDays(c))}</div>
+      ${c.last ? `<div class="sub">Last wage payment: ${lastPaid(c)}</div>` : ''}
+      ${toPay(c) ? payForm(w, c) : ''}</div>`;
+    }).join('');
 }
 
 const billText = b => b.a > b.g ? rs(b.a - b.g) + ' pending' : 'Paid';
@@ -263,9 +300,13 @@ function render() {
   $('aW').innerHTML = list.map(w => `<option value="${w.id}">${esc(w.n)}</option>`).join('');
   if (list.some(w => String(w.id) === chosen)) $('aW').value = chosen;
 
-  const name = id => (S.w.find(w => w.id === id) || { n: 'Unknown' }).n;
+  const person = $('wP').value;
+  $('wP').innerHTML = '<option value="0">All workers</option>' +
+    S.w.map(w => `<option value="${w.id}">${esc(w.n)}${w.on ? '' : ' (removed)'}</option>`).join('');
+  $('wP').value = S.w.some(w => String(w.id) === person) ? person : '0';
+
   $('advL').innerHTML = S.adv.slice().sort((a, b) => b.d.localeCompare(a.d) || b.id - a.id).map(x => `<div class="item top">
-    <div><b>${esc(name(x.w))}: ${rs(x.a)}</b><div class="sub">${x.k}, ${nice(x.d)}</div></div><button data-del="${x.id}">Delete</button></div>`).join('') || 'No entries yet.';
+    <div><b>${esc(workerName(x.w))}: ${rs(x.a)}</b><div class="sub">${x.k}${x.m ? ', ' + x.m : ''}, ${nice(x.d)}</div></div><button data-del="${x.id}">Delete</button></div>`).join('') || 'No entries yet.';
 
   $('bilL').innerHTML = S.bills.map(b => `<div class="item"><div class="top"><b>${esc(b.c)}</b><b id="p${b.id}">${billText(b)}</b></div>
     <div class="sub">${nice(b.d)}, bill ${rs(b.a)}</div><label for="g${b.id}">Total received (₹)</label>
@@ -307,7 +348,7 @@ $('attL').onchange = e => {
 $('aB').onclick = () => {
   const w = +$('aW').value, a = num($('aA').value), d = $('aD').value;
   if (!w || !a || !okD(d)) return alert('Choose a worker and enter the amount and date.');
-  S.adv.push({ id: S.next++, w, a, d, k: $('aK').value });
+  S.adv.push({ id: S.next++, w, a, d, k: $('aK').value, m: $('aM').value });
   $('aA').value = ''; save(); render();
 };
 $('advL').onclick = e => {
@@ -315,7 +356,18 @@ $('advL').onclick = e => {
   if (b && confirm('Delete this entry?')) { S.adv = S.adv.filter(x => x.id !== +b.dataset.del); save(); render(); }
 };
 
-$('wF').onchange = $('wT').onchange = wages;
+$('wP').onchange = $('wF').onchange = $('wT').onchange = wages;
+$('wagL').onclick = e => {
+  const b = e.target.closest('[data-pay]'); if (!b) return;
+  const id = +b.dataset.pay, w = S.w.find(x => x.id === id);
+  const a = num($('ya' + id).value), d = $('yd' + id).value, due = toPay(calc(w, $('wF').value, $('wT').value));
+  if (!a || !okD(d)) return alert('Enter the amount and the date.');
+  if (a > due && !confirm('This is more than the ' + rs(due) + ' to pay. Save it anyway?')) return;
+  S.adv.push({ id: S.next++, w: id, a, d, k: 'Wage payment', m: $('ym' + id).value });
+  save(); render();
+};
+
+// ---- Excel file ----
 const b2 = n => [n & 255, n >>> 8 & 255], b4 = n => [...b2(n), ...b2(n >>> 16)];
 function crc(d) {
   let c = -1;
@@ -351,38 +403,56 @@ function sheetXml(rows, widths, boldLast) {
       }).join('') + '</row>';
     }).join('') + '</sheetData></worksheet>';
 }
-function excel(wageSheet, attSheet) {
+function excel(list) {   // list = [[sheet name, sheet xml], ...]
   const font = b => `<font>${b}<sz val="11"/><name val="Calibri"/></font>`;
   const xf = '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"';
+  const each = f => list.map((x, i) => f(x[0], i + 1)).join('');
   return zip([
-    ['[Content_Types].xml', XH + `<Types xmlns="${XP}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${XT}sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${XT}styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${XT}worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="${XT}worksheet+xml"/></Types>`],
+    ['[Content_Types].xml', XH + `<Types xmlns="${XP}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${XT}sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${XT}styles+xml"/>` +
+      each((n, i) => `<Override PartName="/xl/worksheets/sheet${i}.xml" ContentType="${XT}worksheet+xml"/>`) + '</Types>'],
     ['_rels/.rels', XH + `<Relationships xmlns="${XP}relationships"><Relationship Id="rId1" Type="${XR}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ['xl/workbook.xml', XH + `<workbook xmlns="${XM}" xmlns:r="${XR}"><sheets><sheet name="Wages" sheetId="1" r:id="rId1"/><sheet name="Attendance" sheetId="2" r:id="rId2"/></sheets></workbook>`],
-    ['xl/_rels/workbook.xml.rels', XH + `<Relationships xmlns="${XP}relationships"><Relationship Id="rId1" Type="${XR}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${XR}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="${XR}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/workbook.xml', XH + `<workbook xmlns="${XM}" xmlns:r="${XR}"><sheets>` +
+      each((n, i) => `<sheet name="${n}" sheetId="${i}" r:id="rId${i}"/>`) + '</sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', XH + `<Relationships xmlns="${XP}relationships">` +
+      each((n, i) => `<Relationship Id="rId${i}" Type="${XR}/worksheet" Target="worksheets/sheet${i}.xml"/>`) +
+      `<Relationship Id="rId${list.length + 1}" Type="${XR}/styles" Target="styles.xml"/></Relationships>`],
     ['xl/styles.xml', XH + `<styleSheet xmlns="${XM}"><fonts count="2">${font('')}${font('<b/>')}</fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1">${xf}/></cellStyleXfs><cellXfs count="2">${xf} xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`],
-    ['xl/worksheets/sheet1.xml', wageSheet],
-    ['xl/worksheets/sheet2.xml', attSheet]
+    ...list.map((x, i) => [`xl/worksheets/sheet${i + 1}.xml`, x[1]])
   ]);
 }
+
 $('wS').onclick = () => {
   if (badDates()) return alert('Please correct the dates first.');
-  const f = $('wF').value, t = $('wT').value, list = wageRows();
+  const f = $('wF').value, t = $('wT').value, list = wageRows(), one = +$('wP').value;
   if (!list.length) return alert('Add your workers first.');
-  const range = nice(f) + ' to ' + nice(t), sum = k => list.reduce((a, x) => a + x.c[k], 0);
-  const wageData = [['Neptune Electricals wages, ' + range],
-    ['Worker', 'Days', 'Overtime hours', 'Earned (₹)', 'Given (₹)', 'Balance (₹)', 'Days at each site']];
-  list.forEach(x => wageData.push([x.w.n, x.c.days, x.c.ot, x.c.e, x.c.g, x.c.bal,
-    Object.keys(x.c.st).map(k => siteName(+k) + ': ' + x.c.st[k]).join(', ')]));
-  wageData.push(['Total', sum('days'), sum('ot'), sum('e'), sum('g'), sum('bal'), '']);
-  const attData = [['Neptune Electricals attendance, ' + range],
-    ['Date', 'Worker', 'Work site', 'Status', 'Overtime hours', 'Earned (₹)']];
-  Object.keys(S.att).filter(d => d >= f && d <= t).sort().forEach(d => S.w.forEach(w => {
+  const title = k => ['Neptune Electricals ' + k + (one ? ', ' + list[0].w.n : '') + ', ' + nice(f) + ' to ' + nice(t)];
+  const sum = k => list.reduce((a, x) => a + x.c[k], 0);
+  const days = Object.keys(S.att).filter(d => d >= f && d <= t).sort();
+
+  const wageData = [title('wages'), ['Worker', 'Days', 'Overtime hours', 'Earned (₹)', 'Given (₹)', 'Still to pay (₹)', 'Status', 'Last wage payment', 'Days at each site', 'Dates worked']];
+  list.forEach(({ w, c }) => wageData.push([w.n, c.days, c.ot, c.e, c.g, toPay(c), toPay(c) ? 'To pay' : status(w, c).t, lastPaid(c), siteDays(c),
+    days.filter(d => S.att[d][w.id] && S.att[d][w.id].s).map(d => nice(d) + (S.att[d][w.id].s === 0.5 ? ' (half)' : '')).join(', ')]));
+  wageData.push(['Total', sum('days'), sum('ot'), sum('e'), sum('g'), list.reduce((a, x) => a + toPay(x.c), 0)]);
+
+  const attData = [title('attendance'), ['Date', 'Day', 'Worker', 'Work site', 'Status', 'Overtime hours', 'Earned (₹)']];
+  days.forEach(d => list.forEach(({ w }) => {
     const e = S.att[d][w.id]; if (!e) return;
-    attData.push([nice(d), w.n, e.s ? siteName(e.st) : '', e.s === 1 ? 'Present' : e.s ? 'Half day' : 'Absent', e.ot, earn(e)]);
+    attData.push([nice(d), new Date(d + 'T00:00').toLocaleDateString('en-IN', { weekday: 'short' }), w.n, e.s ? siteName(e.st) : '',
+      e.s === 1 ? 'Present' : e.s ? 'Half day' : 'Absent', e.ot, earn(e)]);
   }));
+
+  const given = S.adv.filter(x => x.d >= f && x.d <= t && list.some(y => y.w.id === x.w)).sort((a, b) => a.d.localeCompare(b.d));
+  const payData = [title('payments'), ['Date', 'Worker', 'Type', 'Paid by', 'Amount (₹)']];
+  given.forEach(x => payData.push([nice(x.d), workerName(x.w), x.k, x.m, x.a]));
+  payData.push(['Total', '', '', '', given.reduce((a, x) => a + x.a, 0)]);
+
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(excel(sheetXml(wageData, [24, 8, 15, 13, 13, 13, 40], true), sheetXml(attData, [13, 24, 24, 11, 15, 13], false)));
-  a.download = 'wages-' + f + '-to-' + t + '.xlsx';
+  a.href = URL.createObjectURL(excel([
+    ['Wages', sheetXml(wageData, [24, 8, 15, 13, 13, 16, 24, 34, 36, 60], true)],
+    ['Attendance', sheetXml(attData, [13, 8, 24, 24, 11, 15, 13], false)],
+    ['Payments', sheetXml(payData, [13, 24, 15, 15, 13], true)]
+  ]));
+  a.download = (one ? list[0].w.n.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-') + '-' : '') + 'wages-' + f + '-to-' + t + '.xlsx';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
