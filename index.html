@@ -530,5 +530,152 @@ $('day').value = $('aD').value = $('bD').value = iso(now);
 $('wF').value = iso(mon); $('wT').value = iso(sun);
 render();
 </script>
+<div id="gate" style="position:fixed;inset:0;z-index:20;background:#f2f5fa;padding:24px 12px;overflow:auto">
+<div class="card" style="max-width:420px;margin:auto">
+<h2>Neptune Electricals WR</h2>
+<p id="gM">Connecting. Please check that the internet is on.</p>
+<form id="gF" hidden>
+<label for="gE">Email</label><input type="email" id="gE" autocomplete="username" required>
+<label for="gP">Password</label><input type="password" id="gP" autocomplete="current-password" required>
+<button class="main">Sign in</button>
+</form>
+</div></div>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.17.0/firebase-app.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/12.17.0/firebase-auth.js';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, writeBatch } from 'https://www.gstatic.com/firebasejs/12.17.0/firebase-firestore.js';
+
+// ===== REPLACE FROM HERE with your own details from Firebase =====
+const firebaseConfig = {
+  apiKey: "AIzaSyBuyEuqLVrc7NFVIK1o5-znCvir6gR-PAc",
+  authDomain: "neptune-register.firebaseapp.com",
+  projectId: "neptune-register",
+  storageBucket: "neptune-register.firebasestorage.app",
+  messagingSenderId: "382170246586",
+  appId: "1:382170246586:web:b6fddc9a683f671d998183"
+};
+// ===== REPLACE UP TO HERE =====
+
+const app = initializeApp(firebaseConfig), auth = getAuth(app);
+const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+let col = null, stop = null, shadow = {}, ready = false, pending = false, wait = false, lastId = 0;
+
+$('s-mor').insertAdjacentHTML('beforeend', '<div class="card"><h2>Online account</h2><div class="sub" id="syU"></div><button class="main" id="syO">Sign out</button></div>');
+document.querySelector('header').insertAdjacentHTML('beforeend', '<div id="syS" style="font-size:12px;margin-top:10px"></div>');
+
+function gate(text, form) { $('gate').hidden = false; $('gM').textContent = text; $('gF').hidden = !form; }
+
+// Same text for the same data, whatever order the fields are in
+const J = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.keys(v).sort().reduce((r, x) => (r[x] = v[x], r), {}) : v);
+
+// Record numbers that will not clash between two devices
+const newId = () => lastId = Math.max(lastId + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000));
+const fixNext = () => Object.defineProperty(S, 'next', { get: newId, set() {}, enumerable: true, configurable: true });
+
+const LISTS = { w: 'w', s: 'sites', a: 'adv', b: 'bills' };
+function flat(s) {
+  const o = {};
+  for (const t in LISTS) s[LISTS[t]].forEach(x => { o[t + x.id] = { t, ...x }; });
+  for (const d in s.att) o['d' + d] = { t: 'd', d, m: s.att[d] };
+  return JSON.parse(JSON.stringify(o));
+}
+function unflat(docs) {
+  const o = { w: [], sites: [], adv: [], bills: [], att: {} };
+  docs.forEach(x => {
+    if (x.t === 'd' && x.d) o.att[x.d] = x.m || {};
+    else if (LISTS[x.t] && x.id) o[LISTS[x.t]].push(x);
+  });
+  for (const t in LISTS) o[LISTS[t]].sort((a, b) => a.id - b.id);
+  return clean(o);
+}
+
+// Send only what changed
+function push() {
+  const cur = flat(S), ops = [];
+  for (const id in cur) {
+    const a = cur[id], b = shadow[id];
+    if (a.t === 'd' && b && Object.keys(b.m).every(k => k in a.m)) {
+      const m = {};
+      for (const k in a.m) if (J(a.m[k]) !== J(b.m[k])) m[k] = a.m[k];
+      if (Object.keys(m).length) ops.push(x => x.set(doc(col, id), { t: 'd', d: a.d, m }, { merge: true }));
+    } else if (!b || J(a) !== J(b)) {
+      if (a.t === 'd' && !b) ops.push(x => x.set(doc(col, id), a, { merge: true }));
+      else ops.push(x => x.set(doc(col, id), a));
+    }
+  }
+  for (const id in shadow) if (!(id in cur)) ops.push(x => x.delete(doc(col, id)));
+  shadow = cur;
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    ops.slice(i, i + 400).forEach(f => f(batch));
+    batch.commit().catch(e => alert('This change could not be saved online (' + e.code + '). Please try again.'));
+  }
+}
+save = () => { fixNext(); if (ready) push(); totals(); };
+
+// Do not redraw a list while someone is typing in it
+function refresh() {
+  const el = document.activeElement;
+  if (el && el.matches('input,select') && el.closest('#attL,#wagL,#bilL,#worL')) { wait = true; totals(); return; }
+  wait = false; render();
+}
+document.addEventListener('focusout', () => { if (wait) setTimeout(() => { if (wait) refresh(); }, 300); });
+
+// First time on this device: decide what happens to entries already here
+function first(snap, uid) {
+  const linked = localStorage.getItem('wrLinked') === uid;
+  if (snap.metadata.fromCache && (snap.empty || !linked)) return false;
+  let upload = false;
+  if (!linked) {
+    const has = S.w.length || S.sites.length || S.adv.length || S.bills.length;
+    if (has && snap.empty) upload = confirm('Copy the entries on this device to your online account?');
+    else if (has && !confirm('Your online account already has entries. Use those on this device? Entries saved only on this device will no longer be shown.')) {
+      stop(); stop = null; signOut(auth); return false;
+    }
+    const old = localStorage.getItem(KEY);
+    if (old) { localStorage.setItem(KEY + '_beforeSync', old); localStorage.removeItem(KEY); }
+    localStorage.setItem('wrLinked', uid);
+  }
+  ready = true; $('gate').hidden = true;
+  if (upload) { save(); render(); return false; }
+  return true;
+}
+
+function start(user) {
+  gate('Loading your entries. This needs internet the first time.', false);
+  $('syU').textContent = 'Signed in as ' + user.email;
+  col = collection(db, 'users', user.uid, 'items');
+  stop = onSnapshot(col, { includeMetadataChanges: true }, snap => {
+    const force = !ready;
+    pending = snap.metadata.hasPendingWrites;
+    if (force && !first(snap, user.uid)) return;
+    $('syS').textContent = snap.metadata.fromCache ? 'No connection. Changes will sync when the internet is back.' : pending ? 'Saving online...' : 'Synced';
+    const n = unflat(snap.docs.map(d => d.data())), f = flat(n);
+    if (force || J(f) !== J(shadow)) { S = n; shadow = f; fixNext(); refresh(); }
+  }, e => {
+    ready = false;
+    gate(e.code === 'permission-denied' ? 'The database refused access. Please check the Rules in Part 3.' : 'Could not load entries: ' + e.code, false);
+  });
+}
+
+onAuthStateChanged(auth, user => {
+  if (user) { if (!stop) start(user); }
+  else gate('Sign in to see your entries.', true);
+});
+$('gF').onsubmit = async e => {
+  e.preventDefault(); $('gM').textContent = 'Signing in...';
+  try { await signInWithEmailAndPassword(auth, $('gE').value.trim(), $('gP').value); $('gP').value = ''; }
+  catch (err) {
+    $('gM').textContent = err.code === 'auth/invalid-credential' ? 'Wrong email or password.'
+      : err.code === 'auth/network-request-failed' ? 'No internet connection.' : 'Could not sign in: ' + err.code;
+  }
+};
+$('syO').onclick = async () => {
+  if (!confirm(pending ? 'Some changes are not online yet. Sign out anyway?' : 'Sign out on this device?')) return;
+  await signOut(auth); location.reload();
+};
+</script>
 </body>
 </html>
